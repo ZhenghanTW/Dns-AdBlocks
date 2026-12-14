@@ -1,0 +1,34 @@
+name: Sync Cloudflare Gateway blocklist
+
+on:
+  schedule:
+    - cron: "7 * * * *"      # 每小時第 7 分（避開整點塞車）
+  workflow_dispatch:
+
+permissions:
+  contents: read              # 最小權限
+
+concurrency:
+  group: gateway-sync         # 與 purge 共用，避免同時操作
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4          # 建議用 Dependabot 維持更新，進階可改釘 commit SHA
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python sync.py                # 無需 pip install：只用標準函式庫
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          # 以下皆為 Repository Variables（Settings > Secrets and variables > Actions > Variables）
+          # 不設定也可以：BLOCKLIST_URLS 會用 hagezi pro，白名單則完全不啟用
+          BLOCKLIST_URLS: ${{ vars.BLOCKLIST_URLS }}
+          ALLOWLIST_URLS: ${{ vars.ALLOWLIST_URLS }}
+          ALLOW_DOMAINS: ${{ vars.ALLOW_DOMAINS }}
+          MAX_LISTS: ${{ vars.MAX_LISTS }}
+          MIN_DOMAINS: ${{ vars.MIN_DOMAINS }}
