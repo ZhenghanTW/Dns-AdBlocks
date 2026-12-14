@@ -9,6 +9,8 @@
   ALLOW_DOMAINS    選填。直接列出要放行的網域（空白或換行分隔）
   MAX_LISTS        選填。最多使用幾個 list，預設 300（免費帳號實際可用 30 萬筆；
                    若建立時被拒絕，代表你的帳號只有官方文件寫的 100，請改設 100）
+  LISTS_PER_POLICY 選填。單一 policy 引用的 list 數，預設 300（即全部放進一條 policy）；
+                   若 API 因 expression 過長拒絕，會自動退回 100、再退回 20
   ALLOW_TRUNCATE   選填。設為 1 時，超過額度就截斷而不是報錯（預設報錯）
   MIN_DOMAINS      選填。下載結果少於此數量就中止（防止空檔案清空防護），預設 1000
   DRY_RUN          選填。設為 1 只計算與顯示，不呼叫 Cloudflare API
@@ -24,7 +26,6 @@ import cfgate
 DEFAULT_BLOCKLIST = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt"
 
 LIST_SIZE = 1000          # 標準帳號每個 list 上限 1000 筆
-LISTS_PER_POLICY = 20     # 每條 policy 引用的 list 數，避免 expression 過長
 
 DOMAIN_RE = re.compile(
     r"^(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{1,62}$"
@@ -79,6 +80,39 @@ def collect():
     return drop_subdomains(blocked)
 
 
+def create_policies(list_ids, cfg):
+    """建立 DNS block policy。預設每條引用 cfg 個 list；API 拒絕時自動縮小批次重試。"""
+    per = cfg
+    while True:
+        try:
+            count = 0
+            for i in range(0, len(list_ids), per):
+                ids = list_ids[i:i + per]
+                expr = " or ".join(f"any(dns.domains[*] in ${x})" for x in ids)
+                count += 1
+                cfgate.api("POST", "/rules", {
+                    "name": f"{cfgate.RULE_PREFIX}-{count:02d}",
+                    "description": f"Managed by sync.py (cfg={cfg}) - do not edit",
+                    "action": "block",
+                    "enabled": True,
+                    "filters": ["dns"],
+                    "traffic": expr,
+                })
+            return count, per
+        except RuntimeError as e:
+            delete_rules()  # 清掉這次嘗試建立到一半的 policy
+            smaller = 100 if per > 100 else 20 if per > 20 else None
+            if smaller is None:
+                raise
+            print(f"WARNING: policy 建立失敗（{e}），改為每條 {smaller} 個 list 重試")
+            per = smaller
+
+
+def delete_rules():
+    for r in cfgate.managed_rules():
+        cfgate.api("DELETE", f"/rules/{r['id']}")
+
+
 def main():
     print("Downloading lists...")
     domains = collect()
@@ -95,18 +129,30 @@ def main():
     chunks = [domains[i:i + LIST_SIZE] for i in range(0, len(domains), LIST_SIZE)]
     digest = hashlib.sha256("\n".join(domains).encode()).hexdigest()[:16]
     desc = f"hash:{digest}"
-    expected_rules = -(-len(chunks) // LISTS_PER_POLICY)
-    print(f"Total {len(domains)} domains -> {len(chunks)} lists, {expected_rules} policies (hash {digest})")
+    cfg = max(1, cfgate.env_int("LISTS_PER_POLICY", 300))
+    print(f"Total {len(domains)} domains -> {len(chunks)} lists (hash {digest})")
 
     if os.environ.get("DRY_RUN") == "1":
         print("DRY_RUN=1：不呼叫 Cloudflare API，結束。")
         return
 
     cfgate.require_credentials()
-    lists, rules = cfgate.managed_lists(), cfgate.managed_rules()
-    if (len(lists) == len(chunks) and len(rules) == expected_rules
-            and all(l.get("description") == desc for l in lists)):
-        print("Already up to date, nothing to do.")
+    lists = sorted(cfgate.managed_lists(), key=lambda l: l["name"])
+    rules = cfgate.managed_rules()
+
+    lists_ok = len(lists) == len(chunks) and all(l.get("description") == desc for l in lists)
+    if lists_ok:
+        traffic = " ".join(r.get("traffic") or "" for r in rules)
+        policies_ok = (bool(rules)
+                       and all(l["id"] in traffic for l in lists)
+                       and all(f"cfg={cfg}" in (r.get("description") or "") for r in rules))
+        if policies_ok:
+            print("Already up to date, nothing to do.")
+            return
+        print("Lists 已是最新，只重建 policy（不動 lists）")
+        delete_rules()
+        n, per = create_policies([l["id"] for l in lists], cfg)
+        print(f"Created {n} policies (每條 {per} 個 list). Done.")
         return
 
     n_rules, n_lists = cfgate.purge()
@@ -123,18 +169,8 @@ def main():
         list_ids.append(res["id"])
     print(f"Created {len(list_ids)} lists")
 
-    for p in range(expected_rules):
-        ids = list_ids[p * LISTS_PER_POLICY:(p + 1) * LISTS_PER_POLICY]
-        expr = " or ".join(f"any(dns.domains[*] in ${i})" for i in ids)
-        cfgate.api("POST", "/rules", {
-            "name": f"{cfgate.RULE_PREFIX}-{p + 1:02d}",
-            "description": "Managed by sync.py - do not edit",
-            "action": "block",
-            "enabled": True,
-            "filters": ["dns"],
-            "traffic": expr,
-        })
-    print(f"Created {expected_rules} DNS block policies. Done.")
+    n, per = create_policies(list_ids, cfg)
+    print(f"Created {n} policies (每條 {per} 個 list). Done.")
 
 
 if __name__ == "__main__":
