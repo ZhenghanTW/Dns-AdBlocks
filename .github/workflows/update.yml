@@ -17,11 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4          # 建議用 Dependabot 維持更新，進階可改釘 commit SHA
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python sync.py                # 無需 pip install：只用標準函式庫
+      - uses: actions/checkout@v7          # 由 Dependabot 維持更新；進階可改釘 commit SHA
+      # 不需要 setup-python：腳本只用標準函式庫，直接用 runner 內建的 python3，
+      # 版本由 GitHub 隨 runner 映像更新，少一個外部元件。
+      - run: python3 sync.py
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -32,3 +31,4 @@ jobs:
           ALLOW_DOMAINS: ${{ vars.ALLOW_DOMAINS }}
           MAX_LISTS: ${{ vars.MAX_LISTS }}
           MIN_DOMAINS: ${{ vars.MIN_DOMAINS }}
+          LISTS_PER_POLICY: ${{ vars.LISTS_PER_POLICY }}
