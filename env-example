@@ -1,0 +1,4 @@
+CF_API_TOKEN、CF_ACCOUNT_ID：必填，放在 Secrets。
+BLOCKLIST_URLS：選填，空白或換行分隔多個網址。
+ALLOWLIST_URLS、ALLOW_DOMAINS：完全選填，沒設定就不啟用白名單。ALLOW_DOMAINS 可以直接列網域，不用另外架清單。
+MAX_LISTS、MIN_DOMAINS、ALLOW_TRUNCATE、DRY_RUN：選填。DRY_RUN=1 只下載並計算，不呼叫 Cloudflare，適合本機先試。
