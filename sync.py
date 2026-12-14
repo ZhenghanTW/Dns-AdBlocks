@@ -4,10 +4,11 @@
 環境變數（皆可在 GitHub Actions 的 Variables / Secrets 設定）：
   CF_API_TOKEN     必填（Secret）。權限：Account > Zero Trust > Edit
   CF_ACCOUNT_ID    必填（Secret）
-  BLOCKLIST_URLS   選填。blocklist 網址，空白或換行分隔；未設定則用 hagezi light（約 9 萬筆，放得進免費額度）
+  BLOCKLIST_URLS   選填。blocklist 網址，空白或換行分隔；未設定則用 hagezi light
   ALLOWLIST_URLS   選填。allowlist 網址；未設定就不使用白名單
   ALLOW_DOMAINS    選填。直接列出要放行的網域（空白或換行分隔）
-  MAX_LISTS        選填。最多使用幾個 list，預設 100
+  MAX_LISTS        選填。最多使用幾個 list，預設 300（免費帳號實際可用 30 萬筆；
+                   若建立時被拒絕，代表你的帳號只有官方文件寫的 100，請改設 100）
   ALLOW_TRUNCATE   選填。設為 1 時，超過額度就截斷而不是報錯（預設報錯）
   MIN_DOMAINS      選填。下載結果少於此數量就中止（防止空檔案清空防護），預設 1000
   DRY_RUN          選填。設為 1 只計算與顯示，不呼叫 Cloudflare API
@@ -82,7 +83,7 @@ def main():
     print("Downloading lists...")
     domains = collect()
 
-    max_lists = cfgate.env_int("MAX_LISTS", 100)
+    max_lists = cfgate.env_int("MAX_LISTS", 300)
     cap = max_lists * LIST_SIZE
     if len(domains) > cap:
         msg = f"{len(domains)} 筆網域超過額度上限 {cap}（MAX_LISTS={max_lists} x {LIST_SIZE}）"

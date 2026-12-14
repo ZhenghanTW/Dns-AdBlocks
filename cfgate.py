@@ -31,7 +31,7 @@ def require_credentials():
         raise SystemExit("CF_ACCOUNT_ID 與 CF_API_TOKEN 為必填環境變數")
 
 
-def api(method, path, body=None):
+def request(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
     headers = {
         "Authorization": f"Bearer {API_TOKEN}",
@@ -57,7 +57,26 @@ def api(method, path, body=None):
             raise RuntimeError(f"{method} {path} -> {e.reason}") from None
     if payload.get("success") is False:
         raise RuntimeError(f"{method} {path} -> {payload.get('errors')}")
-    return payload.get("result")
+    return payload
+
+
+def api(method, path, body=None):
+    return request(method, path, body).get("result")
+
+
+def api_all(path):
+    """GET 並依 result_info.total_pages 走完所有分頁（超過 100 個 list 時必要）。以 id 去重。"""
+    items, page = {}, 1
+    while True:
+        sep = "&" if "?" in path else "?"
+        payload = request("GET", f"{path}{sep}page={page}")
+        batch = payload.get("result") or []
+        for it in batch:
+            items[it["id"]] = it
+        total_pages = (payload.get("result_info") or {}).get("total_pages") or 1
+        if page >= total_pages or not batch:
+            return list(items.values())
+        page += 1
 
 
 def fetch_text(url):
@@ -80,11 +99,11 @@ def fetch_text(url):
 
 
 def managed_rules():
-    return [r for r in (api("GET", "/rules") or []) if r["name"].startswith(RULE_PREFIX + "-")]
+    return [r for r in api_all("/rules") if r["name"].startswith(RULE_PREFIX + "-")]
 
 
 def managed_lists():
-    return [l for l in (api("GET", "/lists") or []) if l["name"].startswith(LIST_PREFIX + "-")]
+    return [l for l in api_all("/lists") if l["name"].startswith(LIST_PREFIX + "-")]
 
 
 def purge():
